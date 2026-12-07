@@ -1,0 +1,22 @@
+{
+  "name": "wishlist",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "concurrently -n api,web -c blue,magenta \"npm run server\" \"npm run client\"",
+    "server": "node --env-file-if-exists=.env --watch server/index.js",
+    "client": "npm run dev --prefix client",
+    "build": "npm run build --prefix client",
+    "start": "node --env-file-if-exists=.env server/index.js",
+    "postinstall": "npm install --prefix client"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

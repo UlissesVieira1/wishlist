@@ -1,0 +1,787 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api, getToken, setToken } from "./api";
+
+const CATEGORIES = ["Roupa", "Beleza", "Acessório", "Casa", "Tech", "Livro", "Outro"];
+const PRIORITIES = [
+  { value: "quero muito", label: "Quero muito", hearts: 3 },
+  { value: "gostaria", label: "Gostaria", hearts: 2 },
+  { value: "se der", label: "Se der", hearts: 1 },
+];
+
+const emptyForm = {
+  title: "",
+  url: "",
+  price: "",
+  imageUrl: "",
+  images: [],
+  brand: "",
+  store: "",
+  category: "Outro",
+  priority: "gostaria",
+  notes: "",
+};
+
+function priorityOf(value) {
+  return PRIORITIES.find((item) => item.value === value) || PRIORITIES[1];
+}
+
+/* acha o link mesmo quando vem junto com texto ("Olha isso! https://...") */
+function findUrl(value) {
+  const match = String(value || "").match(/https?:\/\/[^\s<>"']+/i);
+  return match ? match[0].replace(/[).,;!?]+$/, "") : "";
+}
+
+function storeFromUrl(url) {
+  try {
+    const host = new URL(url).hostname.replace(/^(www|m|loja|shop|store)\./, "");
+    const name = host.split(".")[0];
+    return name.charAt(0).toUpperCase() + name.slice(1);
+  } catch {
+    return "";
+  }
+}
+
+function priceNumber(price) {
+  const digits = String(price || "").replace(/[^\d,.]/g, "");
+  if (!digits) return 0;
+  const normalized = digits.includes(",")
+    ? digits.replace(/\./g, "").replace(",", ".")
+    : digits;
+  const n = Number(normalized);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/* máscara de dinheiro: os números entram da direita, como em caixa eletrônico */
+function maskPrice(value) {
+  const digits = String(value || "").replace(/\D/g, "").replace(/^0+/, "").slice(0, 9);
+  if (!digits) return "";
+  return (Number(digits) / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+}
+
+/* preço que veio da loja: se for em real, passa pela mesma máscara */
+function normalizePrice(price) {
+  const text = String(price || "").trim();
+  if (!text) return "";
+  if (!/^(R\$)?[\s \d.,]+$/.test(text)) return text;
+  const n = priceNumber(text);
+  return n ? n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : "";
+}
+
+/* foto do celular: diminui para caber na lista sem pesar */
+async function shrinkImage(file, max = 900) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(img.naturalWidth * scale);
+    canvas.height = Math.round(img.naturalHeight * scale);
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.82);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function brl(n) {
+  return n.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
+}
+
+function Hearts({ count, size = 12 }) {
+  return (
+    <span className="hearts" aria-hidden="true">
+      {[0, 1, 2].map((i) => (
+        <svg key={i} width={size} height={size} viewBox="0 0 24 24" className={i < count ? "on" : "off"}>
+          <path d="M12 21s-7.5-4.6-9.6-9.3C.9 8.2 3 4.5 6.6 4.5c2.1 0 3.6 1.2 5.4 3.2 1.8-2 3.3-3.2 5.4-3.2 3.6 0 5.7 3.7 4.2 7.2C19.5 16.4 12 21 12 21z" />
+        </svg>
+      ))}
+    </span>
+  );
+}
+
+function Photo({ src, className, alt = "" }) {
+  const [broken, setBroken] = useState(false);
+  useEffect(() => setBroken(false), [src]);
+  if (!src || broken) {
+    return (
+      <div className={`${className} photo-empty`} aria-hidden="true">
+        <svg viewBox="0 0 48 48" width="44" height="44">
+          <rect x="8" y="18" width="32" height="22" rx="2" />
+          <rect x="6" y="12" width="36" height="7" rx="2" />
+          <path d="M24 12v28M24 12c-3-6-10-6-10-2s7 2 10 2c3 0 10 2 10-2s-7-4-10 2" />
+        </svg>
+      </div>
+    );
+  }
+  return (
+    <img
+      className={className}
+      src={src}
+      alt={alt}
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onError={() => setBroken(true)}
+    />
+  );
+}
+
+function LinkIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" className="icon">
+      <path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1.2 1.2" />
+      <path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2" />
+    </svg>
+  );
+}
+
+export default function App() {
+  const [role, setRole] = useState(null);
+  const [booting, setBooting] = useState(Boolean(getToken()));
+  const [pin, setPin] = useState("");
+  const [error, setError] = useState("");
+  const [items, setItems] = useState([]);
+  const [editing, setEditing] = useState(null);
+  const [draft, setDraft] = useState(null);
+  const [link, setLink] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [reading, setReading] = useState(false);
+  const [filter, setFilter] = useState("Todos");
+  const [wish, setWish] = useState(null);
+  const [toast, setToast] = useState("");
+  const lastPull = useRef("");
+  const draftRef = useRef(null);
+  const fileRef = useRef(null);
+  const [photoLinkOpen, setPhotoLinkOpen] = useState(false);
+  const toastTimer = useRef(null);
+
+  async function load() {
+    setItems(await api.items());
+  }
+
+  function notify(message) {
+    setToast(message);
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(""), 2600);
+  }
+
+  useEffect(() => {
+    if (!getToken()) return;
+    api
+      .me()
+      .then((me) => {
+        setRole(me.role);
+        return load();
+      })
+      .catch(() => {
+        setToken(null);
+        setRole(null);
+      })
+      .finally(() => setBooting(false));
+  }, []);
+
+  useEffect(() => {
+    if ((draft || reading) && draftRef.current) {
+      draftRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [editing, reading, Boolean(draft)]);
+
+  async function login(event) {
+    event.preventDefault();
+    setError("");
+    try {
+      const session = await api.login(pin);
+      setToken(session.token);
+      setRole(session.role);
+      setPin("");
+      await load();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  function logout() {
+    setToken(null);
+    setRole(null);
+    setItems([]);
+    setDraft(null);
+    setLink("");
+    setFilter("Todos");
+    setWish(null);
+  }
+
+  function openEdit(item) {
+    setEditing(item.id);
+    setDraft({
+      ...emptyForm,
+      ...item,
+      price: normalizePrice(item.price),
+      images: item.imageUrl ? [item.imageUrl] : [],
+    });
+    setPhotoLinkOpen(false);
+    setError("");
+    setLink("");
+    lastPull.current = "";
+  }
+
+  function openBlank() {
+    setEditing(null);
+    setError("");
+    setDraft({ ...emptyForm });
+  }
+
+  function closeDraft() {
+    setPhotoLinkOpen(false);
+    setDraft(null);
+    setEditing(null);
+    setError("");
+    setLink("");
+    lastPull.current = "";
+  }
+
+  async function pull(raw) {
+    const url = findUrl(raw);
+    if (!url) {
+      if (String(raw || "").trim()) setError("Não achei um link aí. Ele começa com https://");
+      return;
+    }
+    if (url === lastPull.current) return;
+    lastPull.current = url;
+    setLink(url);
+    setPhotoLinkOpen(false);
+    setReading(true);
+    setDraft(null);
+    setError("");
+    setEditing(null);
+    try {
+      const preview = await api.preview(url);
+      setDraft({
+        ...emptyForm,
+        ...preview,
+        images: preview.images?.length ? preview.images : preview.imageUrl ? [preview.imageUrl] : [],
+        url: preview.url || url,
+        price: normalizePrice(preview.price),
+        category: CATEGORIES.includes(preview.category) ? preview.category : "Outro",
+        priority: "gostaria",
+        notes: "",
+      });
+    } catch (err) {
+      lastPull.current = "";
+      setDraft({ ...emptyForm, url, store: storeFromUrl(url) });
+      setError(`${err.message} Preencha abaixo — leva um minuto.`);
+    } finally {
+      setReading(false);
+    }
+  }
+
+  async function pasteFromClipboard() {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) pull(text);
+    } catch {
+      setError("O navegador não deixou colar. Toque no campo e cole.");
+    }
+  }
+
+  async function saveItem(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    const { images, ...body } = draft;
+    if (!body.store && body.url) body.store = storeFromUrl(body.url);
+    try {
+      if (editing) await api.update(editing, body);
+      else await api.create(body);
+      notify(editing ? "Alterado." : "Está na lista.");
+      closeDraft();
+      await load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeItem(id) {
+    if (!confirm("Tirar este presente da lista?")) return;
+    await api.remove(id);
+    if (editing === id) closeDraft();
+    notify("Removido.");
+    await load();
+  }
+
+  async function toggleReserve(item) {
+    setItems((list) => list.map((row) => (row.id === item.id ? { ...row, reserved: !row.reserved } : row)));
+    try {
+      await api.update(item.id, { reserved: !item.reserved });
+      notify(item.reserved ? "Liberado de novo." : "Reservado. Ela não vê isso.");
+    } catch (err) {
+      setError(err.message);
+    }
+    await load();
+  }
+
+  const isEla = role === "ela";
+
+  const categories = useMemo(() => {
+    const used = new Set(items.map((item) => item.category));
+    return CATEGORIES.filter((name) => used.has(name));
+  }, [items]);
+
+  const shown = useMemo(() => {
+    const byWish = wish ? items.filter((item) => (item.priority || "gostaria") === wish) : items;
+    if (filter === "Todos") return byWish;
+    if (filter === "Livres") return byWish.filter((item) => !item.reserved);
+    if (filter === "Reservados") return byWish.filter((item) => item.reserved);
+    return byWish.filter((item) => item.category === filter);
+  }, [items, filter, wish]);
+
+  const wishCounts = useMemo(() => {
+    const counts = {};
+    for (const item of items) {
+      const key = item.priority || "gostaria";
+      counts[key] = (counts[key] || 0) + 1;
+    }
+    return counts;
+  }, [items]);
+
+  const reservedCount = items.filter((item) => item.reserved).length;
+  const total = items.reduce((sum, item) => sum + priceNumber(item.price), 0);
+
+  if (booting) {
+    return <div className="gate" aria-busy="true" />;
+  }
+
+  if (!role) {
+    return (
+      <div className="gate">
+        <form className="gate-card rise" onSubmit={login}>
+          <div className="seal" aria-hidden="true">
+            <Hearts count={1} size={22} />
+          </div>
+          <p className="eyebrow">Aniversário</p>
+          <h1>
+            Lista<span className="dot">.</span>
+          </h1>
+          <p className="lede">O PIN dela escreve. O seu só lê.</p>
+          <input
+            className="pin"
+            type="password"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            aria-label="PIN"
+            placeholder="• • • •"
+            maxLength={8}
+            value={pin}
+            onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
+          />
+          {error ? <p className="error">{error}</p> : null}
+          <button className="primary wide" type="submit" disabled={!pin}>
+            Entrar
+          </button>
+          <p className="hint">No iPhone: Safari → Compartilhar → Adicionar à Tela de Início.</p>
+        </form>
+      </div>
+    );
+  }
+
+  const filters = isEla
+    ? categories.length > 1
+      ? ["Todos", ...categories]
+      : []
+    : ["Todos", "Livres", "Reservados", ...(categories.length > 1 ? categories : [])];
+
+  return (
+    <div className="app">
+      <main className="wrap">
+        <header className="mast rise">
+          <div className="mast-row">
+            <div>
+              <p className="eyebrow">Aniversário</p>
+              <h1>
+                Lista<span className="dot">.</span>
+              </h1>
+            </div>
+            <button className="ghost" type="button" onClick={logout}>
+              Sair
+            </button>
+          </div>
+          <p className="lede">
+            {isEla ? "O que você quer ganhar." : "O que ela quer. Marque o que você vai comprar — ela não vê."}
+          </p>
+          {items.length ? (
+            <dl className="stats">
+              <div>
+                <dt>Presentes</dt>
+                <dd>{items.length}</dd>
+              </div>
+              {isEla ? null : (
+                <div>
+                  <dt>Reservados</dt>
+                  <dd>{reservedCount}</dd>
+                </div>
+              )}
+              {total ? (
+                <div>
+                  <dt>Somando</dt>
+                  <dd>{brl(total)}</dd>
+                </div>
+              ) : null}
+            </dl>
+          ) : null}
+        </header>
+
+        {isEla ? (
+          <section className="adder rise" style={{ animationDelay: "60ms" }}>
+            <form
+              className={`linkbar ${reading ? "is-reading" : ""}`}
+              onSubmit={(event) => {
+                event.preventDefault();
+                lastPull.current = "";
+                pull(link);
+              }}
+            >
+              <LinkIcon />
+              <input
+                id="product-link"
+                aria-label="Link do produto"
+                inputMode="url"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck="false"
+                placeholder="Cole o link do produto"
+                value={link}
+                disabled={reading}
+                onChange={(event) => {
+                  lastPull.current = "";
+                  setLink(event.target.value);
+                }}
+                onPaste={(event) => {
+                  const text = event.clipboardData?.getData("text") || "";
+                  if (!findUrl(text)) return;
+                  event.preventDefault();
+                  pull(text);
+                }}
+              />
+              {link ? (
+                <button className="primary slim" type="submit" disabled={reading}>
+                  {reading ? "Lendo…" : "Buscar"}
+                </button>
+              ) : (
+                <button className="soft slim" type="button" onClick={pasteFromClipboard}>
+                  Colar
+                </button>
+              )}
+              {reading ? <span className="progress" aria-hidden="true" /> : null}
+            </form>
+            <p className="hint">
+              Nome, preço e foto vêm sozinhos.{" "}
+              {!draft ? (
+                <button className="text" type="button" onClick={openBlank}>
+                  Ou escreva sem link
+                </button>
+              ) : null}
+            </p>
+          </section>
+        ) : null}
+
+        <div ref={draftRef} className="anchor" />
+
+        {error ? (
+          <p className="error banner" role="alert">
+            {error}
+          </p>
+        ) : null}
+
+        {reading ? (
+          <div className="draft skeleton" aria-label="Lendo a loja">
+            <div className="sk-photo" />
+            <div className="sk-lines">
+              <span style={{ width: "40%" }} />
+              <span style={{ width: "85%", height: "1.6rem" }} />
+              <span style={{ width: "30%" }} />
+            </div>
+          </div>
+        ) : null}
+
+        {draft && isEla ? (
+          <form className="draft pop" onSubmit={saveItem}>
+            <div className="draft-media">
+              <Photo className="draft-photo" src={draft.imageUrl} />
+              {draft.images?.length > 1 ? (
+                <div className="thumbs" role="radiogroup" aria-label="Escolher foto">
+                  {draft.images.map((src) => (
+                    <button
+                      key={src}
+                      type="button"
+                      role="radio"
+                      aria-checked={draft.imageUrl === src}
+                      className={`thumb ${draft.imageUrl === src ? "on" : ""}`}
+                      onClick={() => setDraft({ ...draft, imageUrl: src })}
+                    >
+                      <img src={src} alt="" referrerPolicy="no-referrer" loading="lazy" />
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              <div className="photo-tools">
+                <button className="soft slim" type="button" onClick={() => fileRef.current?.click()}>
+                  Enviar foto
+                </button>
+                <button
+                  className={`soft slim ${photoLinkOpen ? "on" : ""}`}
+                  type="button"
+                  aria-expanded={photoLinkOpen}
+                  onClick={() => setPhotoLinkOpen((open) => !open)}
+                >
+                  Colar link
+                </button>
+                {draft.imageUrl ? (
+                  <button
+                    className="text danger"
+                    type="button"
+                    onClick={() => setDraft({ ...draft, imageUrl: "" })}
+                  >
+                    Sem foto
+                  </button>
+                ) : null}
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="image/*"
+                  hidden
+                  onChange={async (event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (!file) return;
+                    try {
+                      const data = await shrinkImage(file);
+                      setDraft((d) => ({ ...d, imageUrl: data, images: [data, ...(d.images || [])] }));
+                    } catch {
+                      setError("Não consegui abrir essa foto. Tente outra.");
+                    }
+                  }}
+                />
+              </div>
+              {photoLinkOpen ? (
+                <label className="field">
+                  <span>Link da foto</span>
+                  <input
+                    inputMode="url"
+                    autoFocus
+                    value={draft.imageUrl.startsWith("data:") ? "" : draft.imageUrl}
+                    onChange={(event) => setDraft({ ...draft, imageUrl: event.target.value.trim() })}
+                    placeholder="Na loja: segure a foto → Copiar link"
+                  />
+                </label>
+              ) : null}
+            </div>
+
+            <div className="draft-fields">
+              <p className="eyebrow">
+                {editing ? "Editar presente" : draft.title ? "Achei isto — confere?" : "Novo presente"}
+                {draft.store ? <span className="store-tag">{draft.store}</span> : null}
+              </p>
+              <label className="field">
+                <span>Nome</span>
+                <input
+                  required
+                  value={draft.title}
+                  onChange={(event) => setDraft({ ...draft, title: event.target.value })}
+                  placeholder="Ex.: Perfume floral 50 ml"
+                />
+              </label>
+              <div className="pair">
+                <label className="field">
+                  <span>Preço</span>
+                  <input
+                    inputMode="decimal"
+                    value={draft.price}
+                    onChange={(event) => setDraft({ ...draft, price: maskPrice(event.target.value) })}
+                    placeholder="R$ 0,00"
+                  />
+                </label>
+                <label className="field">
+                  <span>Categoria</span>
+                  <select
+                    value={draft.category}
+                    onChange={(event) => setDraft({ ...draft, category: event.target.value })}
+                  >
+                    {CATEGORIES.map((name) => (
+                      <option key={name}>{name}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              {!draft.url || editing ? (
+                <label className="field">
+                  <span>Link da loja</span>
+                  <input
+                    inputMode="url"
+                    value={draft.url}
+                    onChange={(event) => setDraft({ ...draft, url: event.target.value })}
+                    placeholder="https://"
+                  />
+                </label>
+              ) : null}
+              <label className="field">
+                <span>Recado</span>
+                <textarea
+                  rows={2}
+                  value={draft.notes}
+                  onChange={(event) => setDraft({ ...draft, notes: event.target.value })}
+                  placeholder="Tamanho, cor, o que evitar"
+                />
+              </label>
+              <fieldset className="wishes">
+                <legend>Quanto você quer</legend>
+                <div className="segmented">
+                  {PRIORITIES.map((item) => (
+                    <label key={item.value} className={draft.priority === item.value ? "on" : ""}>
+                      <input
+                        type="radio"
+                        name="priority"
+                        value={item.value}
+                        checked={draft.priority === item.value}
+                        onChange={() => setDraft({ ...draft, priority: item.value })}
+                      />
+                      <Hearts count={item.hearts} size={11} />
+                      {item.label}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              <div className="actions">
+                <button className="text" type="button" onClick={closeDraft}>
+                  Cancelar
+                </button>
+                <button className="primary" type="submit" disabled={busy}>
+                  {busy ? "Guardando…" : editing ? "Salvar" : "Pôr na lista"}
+                </button>
+              </div>
+            </div>
+          </form>
+        ) : null}
+
+        {items.length ? (
+          <nav className="chips wish-chips" aria-label="Filtrar por vontade">
+            <button
+              type="button"
+              className={`chip ${wish === null ? "on" : ""}`}
+              aria-pressed={wish === null}
+              onClick={() => setWish(null)}
+            >
+              Todas as vontades
+            </button>
+            {PRIORITIES.map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                className={`chip ${wish === item.value ? "on" : ""}`}
+                aria-pressed={wish === item.value}
+                disabled={!wishCounts[item.value]}
+                onClick={() => setWish(wish === item.value ? null : item.value)}
+              >
+                <Hearts count={item.hearts} size={11} />
+                {item.label}
+                <span className="count">{wishCounts[item.value] || 0}</span>
+              </button>
+            ))}
+          </nav>
+        ) : null}
+
+        {filters.length ? (
+          <nav className={`chips ${items.length ? "chips-tight" : ""}`} aria-label="Filtrar">
+            {filters.map((name) => (
+              <button
+                key={name}
+                type="button"
+                className={`chip ${filter === name ? "on" : ""}`}
+                aria-pressed={filter === name}
+                onClick={() => setFilter(name)}
+              >
+                {name}
+              </button>
+            ))}
+          </nav>
+        ) : null}
+
+        {items.length === 0 && !draft && !reading ? (
+          <div className="empty rise">
+            <Photo className="empty-art" src="" />
+            <p>{isEla ? "A lista espera o primeiro link." : "Ela ainda não colocou nenhum presente."}</p>
+          </div>
+        ) : shown.length === 0 && items.length ? (
+          <p className="empty-small">Nada aqui.</p>
+        ) : (
+          <div className="shelf">
+            {shown.map((item, index) => {
+              const p = priorityOf(item.priority);
+              return (
+                <article
+                  key={item.id}
+                  className={`gift rise ${item.reserved ? "is-reserved" : ""}`}
+                  data-priority={item.priority}
+                  style={{ animationDelay: `${Math.min(index, 8) * 45}ms` }}
+                >
+                  <div className="gift-media">
+                    <Photo className="photo" src={item.imageUrl} />
+                    <span className="badge" title={p.label}>
+                      <Hearts count={p.hearts} size={11} />
+                      {p.label}
+                    </span>
+                    {item.reserved ? <span className="stamp">Reservado</span> : null}
+                  </div>
+                  <div className="gift-copy">
+                    <p className="meta">
+                      <span>{item.category}</span>
+                      {item.store || item.url ? <span>· {item.store || storeFromUrl(item.url)}</span> : null}
+                    </p>
+                    <h2 className="name">{item.title}</h2>
+                    {item.brand ? <p className="brand">{item.brand}</p> : null}
+                    {item.price ? <p className="price">{item.price}</p> : null}
+                    {item.notes ? <p className="note">“{item.notes}”</p> : null}
+                    <div className="gift-foot">
+                      {item.url ? (
+                        <a className="soft slim" href={item.url} target="_blank" rel="noreferrer">
+                          Ver na loja ↗
+                        </a>
+                      ) : null}
+                      {isEla ? (
+                        <span className="owner-actions">
+                          <button className="text" type="button" onClick={() => openEdit(item)}>
+                            Editar
+                          </button>
+                          <button className="text danger" type="button" onClick={() => removeItem(item.id)}>
+                            Remover
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          className={item.reserved ? "reserved slim" : "primary slim"}
+                          type="button"
+                          aria-pressed={Boolean(item.reserved)}
+                          onClick={() => toggleReserve(item)}
+                        >
+                          {item.reserved ? "✓ Reservado" : "Vou comprar"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </main>
+
+      <div className={`toast ${toast ? "show" : ""}`} role="status" aria-live="polite">
+        {toast}
+      </div>
+    </div>
+  );
+}
