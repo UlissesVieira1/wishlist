@@ -288,6 +288,16 @@ export default function App() {
     }
   }
 
+  /* tira da galeria uma foto que não abriu; se era a escolhida, passa para a próxima */
+  function dropImage(src) {
+    setDraft((d) => {
+      if (!d) return d;
+      const images = (d.images || []).filter((s) => s !== src);
+      const imageUrl = d.imageUrl === src ? images[0] || "" : d.imageUrl;
+      return { ...d, images, imageUrl };
+    });
+  }
+
   async function takePhotoFile(file) {
     if (!file || !file.type.startsWith("image/")) return;
     try {
@@ -573,7 +583,17 @@ export default function App() {
                       className={`thumb ${draft.imageUrl === src ? "on" : ""}`}
                       onClick={() => setDraft({ ...draft, imageUrl: src })}
                     >
-                      <img src={src} alt="" referrerPolicy="no-referrer" loading="lazy" />
+                      <img
+                        src={src}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        onLoad={(event) => {
+                          // ícones e miniaturas minúsculas não servem como foto do presente
+                          const { naturalWidth: w, naturalHeight: h } = event.currentTarget;
+                          if (w < 150 && h < 150) dropImage(src);
+                        }}
+                        onError={() => dropImage(src)}
+                      />
                     </button>
                   ))}
                 </div>

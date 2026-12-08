@@ -556,12 +556,24 @@ function extractFromHtml(html, pageUrl) {
   };
 }
 
+/* troca miniaturas pequenas pela versão grande, quando a loja deixa escolher pelo endereço */
+function biggerImage(href) {
+  return (
+    href
+      // Mercado Livre: ...-I.jpg / -V.webp (pequenas) → -O (original)
+      .replace(/(mlstatic\.com\/D_)Q_(NP_)/i, "$1NQ_$2")
+      .replace(/(mlstatic\.com\/[^?]+-)[A-NP-Z](\.(?:jpe?g|webp|png))/i, "$1O$2")
+      // Shopify: foto_100x100.jpg → foto.jpg
+      .replace(/(cdn\.shopify\.com\/[^?]+?)_(?:\d+x\d*|\d*x\d+|small|thumb|compact|medium)(@2x)?(\.(?:jpe?g|png|webp))/i, "$1$3")
+  );
+}
+
 function finish(found, pageUrl) {
   const seen = new Set();
   const images = [];
   for (const raw of found.images) {
-    const href = absoluteUrl(raw, pageUrl);
-    if (!href || /\.svg(\?|$)|logo|sprite|placeholder|blank\.gif/i.test(href)) continue;
+    const href = biggerImage(absoluteUrl(raw, pageUrl));
+    if (!href || /\.svg(\?|$)|logo|sprite|placeholder|blank\.gif|favicon|icon[-_]/i.test(href)) continue;
     const key = href.replace(/[?#].*$/, "");
     if (seen.has(key)) continue;
     seen.add(key);
