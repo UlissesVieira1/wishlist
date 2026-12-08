@@ -619,7 +619,7 @@ export default function App() {
                     autoFocus
                     value={draft.imageUrl.startsWith("data:") ? "" : draft.imageUrl}
                     onChange={(event) => setDraft({ ...draft, imageUrl: event.target.value.trim() })}
-                    placeholder="Cole aqui (Ctrl+V)"
+                    placeholder="Segure a foto → Copiar o endereço da imagem"
                   />
                   <small className="field-hint">
                     Na loja, clique com o botão direito na foto → <b>Copiar imagem</b> ou{" "}
