@@ -17,9 +17,13 @@ const emptyForm = {
   brand: "",
   store: "",
   category: "Outro",
+  size: "",
   priority: "gostaria",
   notes: "",
 };
+
+const SIZES = ["PP", "P", "M", "G", "GG"];
+const needsSize = (category) => category === "Roupa";
 
 function priorityOf(value) {
   return PRIORITIES.find((item) => item.value === value) || PRIORITIES[1];
@@ -248,6 +252,7 @@ function Detail({ item, isEla, onClose, onEdit, onRemove, onReserve }) {
           {item.brand ? <p className="brand">{item.brand}</p> : null}
           <div className="detail-row">
             {item.price ? <p className="detail-price">{item.price}</p> : null}
+            {item.size ? <span className="size-pill">Tamanho {item.size}</span> : null}
             <span className="wish-pill">
               <Hearts count={p.hearts} size={12} />
               {p.label}
@@ -505,6 +510,7 @@ export default function App() {
       brand: draft.brand,
       store: draft.store || storeFromUrl(draft.url),
       category: draft.category,
+      size: needsSize(draft.category) ? draft.size.trim() : "",
       priority: draft.priority,
     };
     try {
@@ -868,6 +874,40 @@ export default function App() {
                   </select>
                 </label>
               </div>
+              {needsSize(draft.category) ? (
+                <div className="field size-field">
+                  <label htmlFor="size-input">
+                    <span>
+                      Tamanho <em className="req">obrigatório</em>
+                    </span>
+                  </label>
+                  <div className="size-row">
+                    <div className="sizes" role="group" aria-label="Tamanhos comuns">
+                      {SIZES.map((size) => (
+                        <button
+                          key={size}
+                          type="button"
+                          className={`size ${draft.size === size ? "on" : ""}`}
+                          aria-pressed={draft.size === size}
+                          onClick={() => setDraft({ ...draft, size })}
+                        >
+                          {size}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      id="size-input"
+                      required
+                      value={draft.size}
+                      maxLength={20}
+                      onChange={(event) => setDraft({ ...draft, size: event.target.value })}
+                      onInvalid={(event) => event.currentTarget.setCustomValidity("Escolha o tamanho da roupa.")}
+                      onInput={(event) => event.currentTarget.setCustomValidity("")}
+                      placeholder="ou 38, 40, Único…"
+                    />
+                  </div>
+                </div>
+              ) : null}
               {!draft.url || editing ? (
                 <label className="field">
                   <span>Link da loja</span>
@@ -1003,7 +1043,12 @@ export default function App() {
                         {item.title}
                       </button>
                     </h2>
-                    {item.price ? <p className="price">{item.price}</p> : null}
+                    {item.price || item.size ? (
+                      <p className="price">
+                        {item.price}
+                        {item.size ? <span className="size-tag">Tam. {item.size}</span> : null}
+                      </p>
+                    ) : null}
                   </div>
                 </article>
               );

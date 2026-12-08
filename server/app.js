@@ -68,6 +68,7 @@ function publicItem(item, role) {
     images: Array.isArray(item.images) ? item.images : item.imageUrl ? [item.imageUrl] : [],
     brand: item.brand || "",
     store: item.store || "",
+    size: item.size || "",
     priority: item.priority || "gostaria",
     category: item.category || "Outro",
     createdAt: item.createdAt,
@@ -103,6 +104,9 @@ function cleanImages(list, cover) {
   }
   return out;
 }
+
+const needsSize = (category) => category === "Roupa";
+const cleanSize = (value) => String(value || "").trim().slice(0, 20);
 
 const PRIORITY_ORDER = { "quero muito": 0, gostaria: 1, "se der": 2 };
 
@@ -194,9 +198,14 @@ app.post(
       store: String(req.body?.store || "").trim(),
       priority: PRIORITY_ORDER[req.body?.priority] !== undefined ? req.body.priority : "gostaria",
       category: String(req.body?.category || "Outro").trim(),
+      size: cleanSize(req.body?.size),
       reserved: false,
       createdAt: new Date().toISOString(),
     };
+    if (needsSize(item.category) && !item.size) {
+      return res.status(400).json({ error: "Diga o tamanho da roupa." });
+    }
+    if (!needsSize(item.category)) item.size = "";
     await store.put(item);
     res.status(201).json(publicItem(item, req.role));
   })
@@ -233,9 +242,16 @@ app.patch(
     if (PRIORITY_ORDER[req.body.priority] !== undefined) {
       item.priority = req.body.priority;
     }
+    if (req.body.size !== undefined) {
+      item.size = cleanSize(req.body.size);
+    }
     if (!item.title) {
       return res.status(400).json({ error: "Diga o nome do produto." });
     }
+    if (needsSize(item.category) && !item.size) {
+      return res.status(400).json({ error: "Diga o tamanho da roupa." });
+    }
+    if (!needsSize(item.category)) item.size = "";
     await store.put(item);
     res.json(publicItem(item, req.role));
   })
