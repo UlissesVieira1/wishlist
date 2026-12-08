@@ -1601,3 +1601,65 @@ body:has(dialog[open]) {
   font-size: 0.85rem;
   font-weight: 600;
 }
+
+/* ---------- adicionar sem link ---------- */
+
+.manual-row {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin-top: 0.9rem;
+}
+
+.manual-row .or {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.manual {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.8rem;
+  padding: 0.55rem 1.1rem;
+  border: 1.5px dashed var(--gold);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 0.93rem;
+  transition:
+    background 0.2s,
+    border-color 0.2s,
+    transform 0.15s var(--ease);
+}
+
+.manual svg {
+  fill: none;
+  stroke: var(--rose);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.manual small {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 0.8rem;
+}
+
+.manual:hover {
+  border-style: solid;
+  border-color: var(--rose);
+  background: var(--rose-tint);
+}
+
+.manual:active {
+  transform: scale(0.97);
+}
+
+@media (max-width: 420px) {
+  .manual small {
+    display: none;
+  }
+}

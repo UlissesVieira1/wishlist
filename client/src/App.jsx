@@ -700,14 +700,19 @@ export default function App() {
               )}
               {reading ? <span className="progress" aria-hidden="true" /> : null}
             </form>
-            <p className="hint">
-              Nome, preço e foto vêm sozinhos.{" "}
-              {!draft ? (
-                <button className="text" type="button" onClick={openBlank}>
-                  Ou escreva sem link
+            <p className="hint">Cole o link e o nome, o preço e a foto aparecem sozinhos.</p>
+            {!draft ? (
+              <div className="manual-row">
+                <span className="or">ou</span>
+                <button className="manual" type="button" onClick={openBlank}>
+                  <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
+                    <path d="M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4" />
+                  </svg>
+                  Adicionar sem link
+                  <small>preencher eu mesma</small>
                 </button>
-              ) : null}
-            </p>
+              </div>
+            ) : null}
           </section>
         ) : null}
 
