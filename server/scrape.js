@@ -369,6 +369,11 @@ function cleanTitle(title, hostname) {
     )
     .replace(/\s*\|\s*[^|]{1,40}$/, (tail) => (/\d/.test(tail) ? tail : ""))
     .replace(/^compre\s+/i, "")
+    // código interno grudado com _ no fim ("..._farm Mara_amarelo")
+    .replace(/^((?:[^\s_]+\s+){2,}[^\s_]+)_\S.*$/, "$1")
+    // trecho repetido em seguida ("Hawaii Do Zeca Hawaii Do Zeca")
+    .replace(/\b(\S+(?:\s+\S+){1,6})\s+\1\b/gi, "$1")
+    .replace(/\s{2,}/g, " ")
     .trim();
 }
 
@@ -705,4 +710,4 @@ function score(result) {
   return (result.title ? 2 : 0) + (result.price ? 2 : 0) + (result.imageUrl ? 1 : 0) + result.images.length * 0.01;
 }
 
-module.exports = { scrapeProduct, guessFromUrl, extractFromHtml, finish, toNumber, formatPrice };
+module.exports = { scrapeProduct, guessFromUrl, cleanTitle, extractFromHtml, finish, toNumber, formatPrice };

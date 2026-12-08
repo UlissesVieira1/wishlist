@@ -88,6 +88,10 @@ async function shrinkImage(file, max = 900) {
   }
 }
 
+function photoCount(item) {
+  return new Set([item.imageUrl, ...(item.images || [])].filter(Boolean)).size;
+}
+
 function brl(n) {
   return n.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
 }
@@ -139,6 +143,154 @@ function LinkIcon() {
   );
 }
 
+/* janela de detalhes: galeria com todas as fotos + informações + ações */
+function Detail({ item, isEla, onClose, onEdit, onRemove, onReserve }) {
+  const dialogRef = useRef(null);
+  const stripRef = useRef(null);
+  const [index, setIndex] = useState(0);
+  const photos = useMemo(
+    () => [...new Set([item.imageUrl, ...(item.images || [])].filter(Boolean))],
+    [item.imageUrl, item.images]
+  );
+  const p = priorityOf(item.priority);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
+
+  function close() {
+    dialogRef.current?.close();
+  }
+
+  function go(next) {
+    const strip = stripRef.current;
+    if (!strip || !photos.length) return;
+    const target = (next + photos.length) % photos.length;
+    strip.scrollTo({ left: target * strip.clientWidth, behavior: "smooth" });
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="detail"
+      aria-labelledby="detail-title"
+      onClose={onClose}
+      onClick={(event) => {
+        if (event.target === dialogRef.current) close(); // clique fora fecha
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "ArrowRight") go(index + 1);
+        if (event.key === "ArrowLeft") go(index - 1);
+      }}
+    >
+      <div className="detail-body" data-priority={item.priority}>
+        <button className="detail-close" type="button" aria-label="Fechar" onClick={close}>
+          ×
+        </button>
+
+        <div className="detail-gallery">
+          <div
+            className="strip"
+            ref={stripRef}
+            onScroll={(event) => {
+              const strip = event.currentTarget;
+              setIndex(Math.round(strip.scrollLeft / Math.max(1, strip.clientWidth)));
+            }}
+          >
+            {(photos.length ? photos : [""]).map((src, i) => (
+              <div className="slide" key={src || "vazio"} aria-hidden={i !== index}>
+                <Photo className="slide-photo" src={src} alt={i === 0 ? item.title : ""} />
+              </div>
+            ))}
+          </div>
+          {item.reserved ? <span className="stamp">Reservado</span> : null}
+          {photos.length > 1 ? (
+            <>
+              <button className="nav prev" type="button" aria-label="Foto anterior" onClick={() => go(index - 1)}>
+                ‹
+              </button>
+              <button className="nav next" type="button" aria-label="Próxima foto" onClick={() => go(index + 1)}>
+                ›
+              </button>
+              <span className="counter">
+                {index + 1} / {photos.length}
+              </span>
+            </>
+          ) : null}
+        </div>
+
+        {photos.length > 1 ? (
+          <div className="thumbs detail-thumbs" aria-label="Fotos">
+            {photos.map((src, i) => (
+              <button
+                key={src}
+                type="button"
+                className={`thumb ${i === index ? "on" : ""}`}
+                aria-label={`Ver foto ${i + 1}`}
+                aria-current={i === index}
+                onClick={() => go(i)}
+              >
+                <img src={src} alt="" referrerPolicy="no-referrer" loading="lazy" />
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        <div className="detail-info">
+          <p className="meta">
+            <span>{item.category}</span>
+            {item.store || item.url ? <span>· {item.store || storeFromUrl(item.url)}</span> : null}
+          </p>
+          <h2 id="detail-title" className="detail-title">
+            {item.title}
+          </h2>
+          {item.brand ? <p className="brand">{item.brand}</p> : null}
+          <div className="detail-row">
+            {item.price ? <p className="detail-price">{item.price}</p> : null}
+            <span className="wish-pill">
+              <Hearts count={p.hearts} size={12} />
+              {p.label}
+            </span>
+          </div>
+          {item.notes ? (
+            <blockquote className="detail-note">
+              <span>{isEla ? "Seu recado" : "Recado dela"}</span>“{item.notes}”
+            </blockquote>
+          ) : null}
+
+          <div className="detail-actions">
+            {item.url ? (
+              <a className="soft" href={item.url} target="_blank" rel="noreferrer">
+                Ver na loja ↗
+              </a>
+            ) : null}
+            {isEla ? (
+              <>
+                <button className="soft" type="button" onClick={() => onEdit(item)}>
+                  Editar
+                </button>
+                <button className="text danger" type="button" onClick={() => onRemove(item)}>
+                  Remover
+                </button>
+              </>
+            ) : (
+              <button
+                className={item.reserved ? "reserved" : "primary"}
+                type="button"
+                aria-pressed={Boolean(item.reserved)}
+                onClick={() => onReserve(item)}
+              >
+                {item.reserved ? "✓ Reservado — desfazer" : "Vou comprar"}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
 export default function App() {
   const [role, setRole] = useState(null);
   const [booting, setBooting] = useState(Boolean(getToken()));
@@ -152,6 +304,7 @@ export default function App() {
   const [reading, setReading] = useState(false);
   const [filter, setFilter] = useState("Todos");
   const [wish, setWish] = useState(null);
+  const [detailId, setDetailId] = useState(null);
   const [toast, setToast] = useState("");
   const lastPull = useRef("");
   const draftRef = useRef(null);
@@ -212,6 +365,7 @@ export default function App() {
     setLink("");
     setFilter("Todos");
     setWish(null);
+    setDetailId(null);
   }
 
   function openEdit(item) {
@@ -220,7 +374,7 @@ export default function App() {
       ...emptyForm,
       ...item,
       price: normalizePrice(item.price),
-      images: item.imageUrl ? [item.imageUrl] : [],
+      images: [...new Set([item.imageUrl, ...(item.images || [])].filter(Boolean))],
     });
     setPhotoLinkOpen(false);
     setError("");
@@ -341,8 +495,18 @@ export default function App() {
     event.preventDefault();
     setBusy(true);
     setError("");
-    const { images, ...body } = draft;
-    if (!body.store && body.url) body.store = storeFromUrl(body.url);
+    const body = {
+      title: draft.title,
+      url: draft.url,
+      price: draft.price,
+      notes: draft.notes,
+      imageUrl: draft.imageUrl,
+      images: [...new Set([draft.imageUrl, ...(draft.images || [])].filter(Boolean))],
+      brand: draft.brand,
+      store: draft.store || storeFromUrl(draft.url),
+      category: draft.category,
+      priority: draft.priority,
+    };
     try {
       if (editing) await api.update(editing, body);
       else await api.create(body);
@@ -357,11 +521,12 @@ export default function App() {
   }
 
   async function removeItem(id) {
-    if (!confirm("Tirar este presente da lista?")) return;
+    if (!confirm("Tirar este presente da lista?")) return false;
     await api.remove(id);
     if (editing === id) closeDraft();
     notify("Removido.");
     await load();
+    return true;
   }
 
   async function toggleReserve(item) {
@@ -399,6 +564,7 @@ export default function App() {
     return counts;
   }, [items]);
 
+  const detailItem = detailId ? items.find((item) => item.id === detailId) : null;
   const reservedCount = items.filter((item) => item.reserved).length;
   const total = items.reduce((sum, item) => sum + priceNumber(item.price), 0);
 
@@ -573,30 +739,47 @@ export default function App() {
             <div className="draft-media">
               <Photo className="draft-photo" src={draft.imageUrl} />
               {draft.images?.length > 1 ? (
-                <div className="thumbs" role="radiogroup" aria-label="Escolher foto">
-                  {draft.images.map((src) => (
-                    <button
-                      key={src}
-                      type="button"
-                      role="radio"
-                      aria-checked={draft.imageUrl === src}
-                      className={`thumb ${draft.imageUrl === src ? "on" : ""}`}
-                      onClick={() => setDraft({ ...draft, imageUrl: src })}
-                    >
-                      <img
-                        src={src}
-                        alt=""
-                        referrerPolicy="no-referrer"
-                        onLoad={(event) => {
-                          // ícones e miniaturas minúsculas não servem como foto do presente
-                          const { naturalWidth: w, naturalHeight: h } = event.currentTarget;
-                          if (w < 150 && h < 150) dropImage(src);
-                        }}
-                        onError={() => dropImage(src)}
-                      />
-                    </button>
-                  ))}
-                </div>
+                <>
+                  <div className="thumbs" role="radiogroup" aria-label="Escolher a capa">
+                    {draft.images.map((src, i) => (
+                      <div key={src} className="thumb-wrap">
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={draft.imageUrl === src}
+                          aria-label={`Foto ${i + 1}${draft.imageUrl === src ? " (capa)" : ""}`}
+                          className={`thumb ${draft.imageUrl === src ? "on" : ""}`}
+                          onClick={() => setDraft({ ...draft, imageUrl: src })}
+                        >
+                          <img
+                            src={src}
+                            alt=""
+                            referrerPolicy="no-referrer"
+                            onLoad={(event) => {
+                              // ícones e miniaturas minúsculas não servem como foto do presente
+                              const { naturalWidth: w, naturalHeight: h } = event.currentTarget;
+                              if (w < 150 && h < 150) dropImage(src);
+                            }}
+                            onError={() => dropImage(src)}
+                          />
+                          {draft.imageUrl === src ? <span className="cover-tag">Capa</span> : null}
+                        </button>
+                        <button
+                          type="button"
+                          className="thumb-x"
+                          aria-label={`Tirar a foto ${i + 1}`}
+                          title="Tirar esta foto"
+                          onClick={() => dropImage(src)}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="field-hint">
+                    Toque numa foto para ser a capa. As outras {draft.images.length - 1} aparecem nos detalhes.
+                  </p>
+                </>
               ) : null}
               <div className="photo-tools">
                 <button className="soft slim" type="button" onClick={() => fileRef.current?.click()}>
@@ -614,9 +797,9 @@ export default function App() {
                   <button
                     className="text danger"
                     type="button"
-                    onClick={() => setDraft({ ...draft, imageUrl: "" })}
+                    onClick={() => setDraft({ ...draft, imageUrl: "", images: [] })}
                   >
-                    Sem foto
+                    Sem fotos
                   </button>
                 ) : null}
                 <input
@@ -803,42 +986,24 @@ export default function App() {
                       {p.label}
                     </span>
                     {item.reserved ? <span className="stamp">Reservado</span> : null}
+                    {photoCount(item) > 1 ? (
+                      <span className="photo-count" aria-hidden="true">
+                        {photoCount(item)} fotos
+                      </span>
+                    ) : null}
                   </div>
                   <div className="gift-copy">
                     <p className="meta">
                       <span>{item.category}</span>
                       {item.store || item.url ? <span>· {item.store || storeFromUrl(item.url)}</span> : null}
                     </p>
-                    <h2 className="name">{item.title}</h2>
-                    {item.brand ? <p className="brand">{item.brand}</p> : null}
+                    <h2 className="name">
+                      {/* o cartão inteiro abre os detalhes */}
+                      <button className="gift-open" type="button" onClick={() => setDetailId(item.id)}>
+                        {item.title}
+                      </button>
+                    </h2>
                     {item.price ? <p className="price">{item.price}</p> : null}
-                    {item.notes ? <p className="note">“{item.notes}”</p> : null}
-                    <div className="gift-foot">
-                      {item.url ? (
-                        <a className="soft slim" href={item.url} target="_blank" rel="noreferrer">
-                          Ver na loja ↗
-                        </a>
-                      ) : null}
-                      {isEla ? (
-                        <span className="owner-actions">
-                          <button className="text" type="button" onClick={() => openEdit(item)}>
-                            Editar
-                          </button>
-                          <button className="text danger" type="button" onClick={() => removeItem(item.id)}>
-                            Remover
-                          </button>
-                        </span>
-                      ) : (
-                        <button
-                          className={item.reserved ? "reserved slim" : "primary slim"}
-                          type="button"
-                          aria-pressed={Boolean(item.reserved)}
-                          onClick={() => toggleReserve(item)}
-                        >
-                          {item.reserved ? "✓ Reservado" : "Vou comprar"}
-                        </button>
-                      )}
-                    </div>
                   </div>
                 </article>
               );
@@ -846,6 +1011,23 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {detailItem ? (
+        <Detail
+          key={detailItem.id}
+          item={detailItem}
+          isEla={isEla}
+          onClose={() => setDetailId(null)}
+          onEdit={(item) => {
+            setDetailId(null);
+            openEdit(item);
+          }}
+          onRemove={async (item) => {
+            if (await removeItem(item.id)) setDetailId(null);
+          }}
+          onReserve={toggleReserve}
+        />
+      ) : null}
 
       <div className={`toast ${toast ? "show" : ""}`} role="status" aria-live="polite">
         {toast}

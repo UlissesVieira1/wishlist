@@ -65,6 +65,7 @@ function publicItem(item, role) {
     price: item.price || "",
     notes: item.notes || "",
     imageUrl: item.imageUrl || "",
+    images: Array.isArray(item.images) ? item.images : item.imageUrl ? [item.imageUrl] : [],
     brand: item.brand || "",
     store: item.store || "",
     priority: item.priority || "gostaria",
@@ -86,6 +87,23 @@ function cleanImage(value) {
   return "";
 }
 
+/* galeria: até 12 fotos, no máximo 3 enviadas do celular (pesam mais) */
+function cleanImages(list, cover) {
+  const out = [];
+  let uploads = 0;
+  for (const raw of [cover, ...(Array.isArray(list) ? list : [])]) {
+    const src = cleanImage(raw);
+    if (!src || out.includes(src)) continue;
+    if (src.startsWith("data:")) {
+      if (uploads >= 3) continue;
+      uploads += 1;
+    }
+    out.push(src);
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
 const PRIORITY_ORDER = { "quero muito": 0, gostaria: 1, "se der": 2 };
 
 /* erros de rotas async chegam ao express */
@@ -93,7 +111,7 @@ const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).cat
 
 const app = express();
 app.set("trust proxy", true);
-app.use(express.json({ limit: "3mb" }));
+app.use(express.json({ limit: "4mb" }));
 
 app.post(
   "/api/login",
@@ -171,6 +189,7 @@ app.post(
       price: String(req.body?.price || "").trim(),
       notes: String(req.body?.notes || "").trim(),
       imageUrl: cleanImage(req.body?.imageUrl),
+      images: cleanImages(req.body?.images, req.body?.imageUrl),
       brand: String(req.body?.brand || "").trim(),
       store: String(req.body?.store || "").trim(),
       priority: PRIORITY_ORDER[req.body?.priority] !== undefined ? req.body.priority : "gostaria",
@@ -207,6 +226,9 @@ app.patch(
     }
     if (req.body.imageUrl !== undefined) {
       item.imageUrl = cleanImage(req.body.imageUrl);
+    }
+    if (req.body.images !== undefined) {
+      item.images = cleanImages(req.body.images, item.imageUrl);
     }
     if (PRIORITY_ORDER[req.body.priority] !== undefined) {
       item.priority = req.body.priority;
