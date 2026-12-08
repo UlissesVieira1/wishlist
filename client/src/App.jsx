@@ -288,6 +288,45 @@ export default function App() {
     }
   }
 
+  async function takePhotoFile(file) {
+    if (!file || !file.type.startsWith("image/")) return;
+    try {
+      const data = await shrinkImage(file);
+      setDraft((d) => (d ? { ...d, imageUrl: data, images: [data, ...(d.images || [])] } : d));
+      setPhotoLinkOpen(false);
+      setError("");
+    } catch {
+      setError("Não consegui abrir essa foto. Tente outra.");
+    }
+  }
+
+  /* botão "Colar foto": pega a imagem (ou o endereço dela) que foi copiada na loja */
+  async function pastePhoto() {
+    try {
+      if (navigator.clipboard?.read) {
+        const entries = await navigator.clipboard.read();
+        for (const entry of entries) {
+          const type = entry.types.find((t) => t.startsWith("image/"));
+          if (type) {
+            const blob = await entry.getType(type);
+            await takePhotoFile(new File([blob], "foto", { type }));
+            return;
+          }
+        }
+      }
+      const text = (await navigator.clipboard?.readText?.()) || "";
+      const url = findUrl(text);
+      if (url) {
+        setDraft((d) => ({ ...d, imageUrl: url, images: [url, ...(d.images || []).filter((s) => s !== url)] }));
+        setPhotoLinkOpen(false);
+        return;
+      }
+    } catch {
+      /* navegador não deixou ler: mostra o campo para colar na mão */
+    }
+    setPhotoLinkOpen(true);
+  }
+
   async function saveItem(event) {
     event.preventDefault();
     setBusy(true);
@@ -510,7 +549,17 @@ export default function App() {
         ) : null}
 
         {draft && isEla ? (
-          <form className="draft pop" onSubmit={saveItem}>
+          <form
+            className="draft pop"
+            onSubmit={saveItem}
+            onPaste={(event) => {
+              // "Copiar imagem" na loja + Ctrl+V em qualquer lugar do formulário
+              const file = [...(event.clipboardData?.files || [])].find((f) => f.type.startsWith("image/"));
+              if (!file) return;
+              event.preventDefault();
+              takePhotoFile(file);
+            }}
+          >
             <div className="draft-media">
               <Photo className="draft-photo" src={draft.imageUrl} />
               {draft.images?.length > 1 ? (
@@ -537,9 +586,9 @@ export default function App() {
                   className={`soft slim ${photoLinkOpen ? "on" : ""}`}
                   type="button"
                   aria-expanded={photoLinkOpen}
-                  onClick={() => setPhotoLinkOpen((open) => !open)}
+                  onClick={pastePhoto}
                 >
-                  Colar link
+                  Colar foto
                 </button>
                 {draft.imageUrl ? (
                   <button
@@ -555,29 +604,27 @@ export default function App() {
                   type="file"
                   accept="image/*"
                   hidden
-                  onChange={async (event) => {
+                  onChange={(event) => {
                     const file = event.target.files?.[0];
                     event.target.value = "";
-                    if (!file) return;
-                    try {
-                      const data = await shrinkImage(file);
-                      setDraft((d) => ({ ...d, imageUrl: data, images: [data, ...(d.images || [])] }));
-                    } catch {
-                      setError("Não consegui abrir essa foto. Tente outra.");
-                    }
+                    takePhotoFile(file);
                   }}
                 />
               </div>
               {photoLinkOpen ? (
                 <label className="field">
-                  <span>Link da foto</span>
+                  <span>Foto copiada da loja</span>
                   <input
                     inputMode="url"
                     autoFocus
                     value={draft.imageUrl.startsWith("data:") ? "" : draft.imageUrl}
                     onChange={(event) => setDraft({ ...draft, imageUrl: event.target.value.trim() })}
-                    placeholder="Na loja: segure a foto → Copiar link"
+                    placeholder="Cole aqui (Ctrl+V)"
                   />
+                  <small className="field-hint">
+                    Na loja, clique com o botão direito na foto → <b>Copiar imagem</b> ou{" "}
+                    <b>Copiar endereço da imagem</b>. No celular: segure a foto → <b>Copiar</b>.
+                  </small>
                 </label>
               ) : null}
             </div>

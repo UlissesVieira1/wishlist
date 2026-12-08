@@ -1114,3 +1114,14 @@ h1 .dot {
 .chips-tight {
   margin-top: 0.6rem;
 }
+
+.field-hint {
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.field-hint b {
+  color: var(--ink-soft);
+  font-weight: 600;
+}
