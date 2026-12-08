@@ -1448,10 +1448,10 @@ body:has(dialog[open]) {
   padding: 0.9rem 1rem;
   border-radius: 14px;
   background: var(--rose-tint);
-  font-family: var(--display);
-  font-size: 1.25rem;
-  font-style: italic;
-  line-height: 1.25;
+  font-family: var(--sans);
+  font-size: 1rem;
+  font-style: normal;
+  line-height: 1.5;
   color: var(--ink);
 }
 

@@ -255,7 +255,7 @@ function Detail({ item, isEla, onClose, onEdit, onRemove, onReserve }) {
           </div>
           {item.notes ? (
             <blockquote className="detail-note">
-              <span>{isEla ? "Seu recado" : "Recado dela"}</span>“{item.notes}”
+              <span>{isEla ? "Seu recado" : "Recado dela"}</span>{item.notes}
             </blockquote>
           ) : null}
 
