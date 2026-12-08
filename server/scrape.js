@@ -340,10 +340,24 @@ function guessCategory(blob) {
   return "Outro";
 }
 
+const KNOWN_STORES = {
+  mercadolivre: "Mercado Livre",
+  magazineluiza: "Magalu",
+  farmrio: "Farm Rio",
+  netshoes: "Netshoes",
+  boticario: "O Boticário",
+  shein: "Shein",
+  zara: "Zara",
+  renner: "Renner",
+  amazon: "Amazon",
+  shopee: "Shopee",
+  sephora: "Sephora",
+};
+
 function storeName(hostname) {
-  const parts = hostname.replace(/^(www|m|loja|shop|store)\./, "").split(".");
+  const parts = hostname.replace(/^((www|m|loja|shop|store|produto|lista|br)\.)+/, "").split(".");
   const name = parts[0] || hostname;
-  return name.charAt(0).toUpperCase() + name.slice(1);
+  return KNOWN_STORES[name.toLowerCase()] || name.charAt(0).toUpperCase() + name.slice(1);
 }
 
 function cleanTitle(title, hostname) {
@@ -618,11 +632,65 @@ async function scrapeProduct(raw) {
 
   if (best && (isUseful(best) || best.title)) return best;
   if (lastError && lastError.status === 400) throw lastError;
+  const guess = guessFromUrl(raw);
+  if (guess) return guess;
   throw fail("Essa loja não deixa ler a página automaticamente.");
+}
+
+/* ---------- quando a loja bloqueia: o que dá para tirar do próprio link ---------- */
+
+const SLUG_JUNK = /^(p|dp|gp|product|produto|products|item|itm|ip|buy|br|pt|pt-br|-)$/i;
+
+function titleFromSlug(segment) {
+  let text = decodeURIComponent(segment)
+    .replace(/\.(html?|aspx|php)$/i, "")
+    .replace(/-i\.\d+\.\d+$/i, "") // Shopee: nome-i.loja.item
+    .replace(/^MLB-?\d+-?/i, "") // Mercado Livre: MLB-123-nome
+    .replace(/[-_](JM|MLB\d+)$/i, "")
+    .replace(/([-_]\d{4,}){1,3}$/, "") // códigos no fim: -376331-07448
+    .replace(/[-_+]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!/[a-zà-ú]{3,}.*\s.*[a-zà-ú]{2,}/i.test(text)) return "";
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+function guessFromUrl(raw) {
+  let url;
+  try {
+    url = new URL(String(raw).trim());
+  } catch {
+    return null;
+  }
+  const segments = url.pathname.split("/").filter((s) => s && !SLUG_JUNK.test(s));
+  let title = "";
+  for (const segment of segments.sort((a, b) => b.length - a.length)) {
+    title = titleFromSlug(segment);
+    if (title) break;
+  }
+  const images = [];
+  // Shopee põe o código da foto no link
+  if (/shopee\./i.test(url.hostname)) {
+    for (const id of (url.searchParams.get("image_ids") || "").split(",").filter(Boolean)) {
+      if (/^[\w-]+$/.test(id)) images.push(`https://down-br.img.susercontent.com/file/${id}`);
+    }
+  }
+  if (!title && !images.length) return null;
+  return {
+    title,
+    brand: "",
+    price: "",
+    imageUrl: images[0] || "",
+    images,
+    category: guessCategory(title),
+    store: storeName(url.hostname),
+    url: url.href,
+    warning: "A loja não deixou ler a página, então peguei o que dava do próprio link. Confira o preço e a foto.",
+  };
 }
 
 function score(result) {
   return (result.title ? 2 : 0) + (result.price ? 2 : 0) + (result.imageUrl ? 1 : 0) + result.images.length * 0.01;
 }
 
-module.exports = { scrapeProduct, extractFromHtml, finish, toNumber, formatPrice };
+module.exports = { scrapeProduct, guessFromUrl, extractFromHtml, finish, toNumber, formatPrice };

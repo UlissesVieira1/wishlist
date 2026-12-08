@@ -258,7 +258,8 @@ export default function App() {
     setError("");
     setEditing(null);
     try {
-      const preview = await api.preview(url);
+      const { warning, ...preview } = await api.preview(url);
+      if (warning) setError(warning);
       setDraft({
         ...emptyForm,
         ...preview,
